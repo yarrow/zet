@@ -45,7 +45,7 @@
 //!   line of `slice`.
 //!
 //! For a `ZetSet` `z`,
-//! * `z.insert_or_update(operand, item)` uses `IndexMap`'s `entry` method to
+//! * `z.insert_or_update(operand, item)` uses `IndexMap`'s raw entry API to
 //!   insert `item` as the value for lines in `operand` that were not already
 //!   present in `z`, or to call `v.update_with(item)` on the bookkeeping item
 //!   of lines that were present. Inserted lines are allocated, not borrowed, so

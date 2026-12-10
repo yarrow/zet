@@ -3,9 +3,11 @@
 use crate::operations::Bookkeeping;
 use anyhow::Result;
 use fxhash::FxBuildHasher;
+use indexmap::map::{RawEntryApiV1, raw_entry_v1::RawEntryMut};
 use indexmap::{IndexMap, map};
 use memchr::memchr;
 use std::borrow::Cow;
+use std::hash::BuildHasher;
 
 /// A `ZetSet` is a set of lines, each line represented as a key of an `IndexMap`.
 /// * Keys are `Cow<'data, [u8]>`
@@ -46,8 +48,8 @@ pub trait LaterOperand {
 /// The `new` function inserts lines borrowed from its `slice` argument. The
 /// `insert_or_update` inserts `Cow::Owned` lines, so its `operand` argument
 /// need not outlive the `ZetSet` The `update_if_present` method only updates —
-/// it's used by the `Insert` and `Diff` operations, which only decrease the set
-/// returned by `new` and never add to it.
+/// it's used by the `Intersect` and `Diff` operations, which only decrease the
+/// set returned by `new` and never add to it.
 ///
 /// The `retain` method filters the set, using a function passed by the caller that
 /// looks at the `.retention_value()` of the bookkeeping item.
@@ -90,12 +92,18 @@ impl<'data, B: Bookkeeping> ZetSet<'data, B> {
     /// underlying `IndexMap` if it is not already present, with bookkeeping
     /// value `item`. If `line` is already present, with bookkeeping value `v`,
     /// update it by calling `v.update_with(item)`
+    ///
+    /// We use `IndexMap`'s raw entry API rather than `entry` so we need not
+    /// allocate and then discard an owned key when a line is already present.
     pub(crate) fn insert_or_update(&mut self, operand: impl LaterOperand, item: B) -> Result<()> {
         operand.for_byte_line(|line| {
-            self.set
-                .entry(Cow::from(line.to_vec()))
-                .and_modify(|v| v.update_with(item))
-                .or_insert(item);
+            let hash = self.set.hasher().hash_one(line);
+            match self.set.raw_entry_mut_v1().from_key_hashed_nocheck(hash, line) {
+                RawEntryMut::Occupied(mut entry) => entry.get_mut().update_with(item),
+                RawEntryMut::Vacant(entry) => {
+                    entry.insert_hashed_nocheck(hash, Cow::Owned(line.to_vec()), item);
+                }
+            }
         })
     }
 
